@@ -21,19 +21,19 @@ for required_file in \
     fi
 done
 
-welcome_configs=()
-if [[ -n "${WELCOME_CONFIG_FILE:-}" ]]; then
-    welcome_configs+=("${WELCOME_CONFIG_FILE}")
-else
-    for candidate in /etc/uwelcome/config.json /etc/umotd/config.json; do
-        [[ -f "${candidate}" ]] && welcome_configs+=("${candidate}")
+# UMOTD was the standalone greeting before uWelcome replaced it.
+# When both are installed, UMOTD supplies tips and has a different config.
+welcome_config=${WELCOME_CONFIG_FILE:-}
+if [[ -z $welcome_config ]]; then
+    for candidate in /etc/uwelcome/config.json /etc/umotd/config.json /usr/share/ublue-os/motd/template.md; do
+        if [[ -f $candidate ]]; then
+            welcome_config=$candidate
+            break
+        fi
     done
-    if ((${#welcome_configs[@]} == 0)) && [[ -f /usr/share/ublue-os/motd/template.md ]]; then
-        welcome_configs+=(/usr/share/ublue-os/motd/template.md)
-    fi
 fi
-if ((${#welcome_configs[@]} == 0)); then
-    echo "Missing welcome configuration: expected uwelcome, umotd, or the Classic Markdown template." >&2
+if [[ ! -f $welcome_config ]]; then
+    echo "System greeting configuration not found: ${welcome_config:-expected uWelcome, UMOTD, or the Classic Markdown template}" >&2
     exit 1
 fi
 
@@ -128,39 +128,7 @@ grep -Fq 'export BONEDIGGER_ISSUE_URL := "https://github.com/ptinopedila/ptinope
 grep -Fq 'export BONEDIGGER_FEATURE_URL := "https://github.com/ptinopedila/ptinopedila/issues/new"' \
     "${bonedigger_just}"
 
-welcome_index=0
-for welcome_config in "${welcome_configs[@]}"; do
-    if [[ ! -f "${welcome_config}" ]]; then
-        echo "Welcome configuration not found: ${welcome_config}" >&2
-        exit 1
-    fi
-    if [[ "${welcome_config}" == *.md ]]; then
-        python3 "$(dirname "${BASH_SOURCE[0]}")/configure-classic-welcome.py" "${welcome_config}"
-        continue
-    fi
-    welcome_index=$((welcome_index + 1))
-    temporary_welcome="${temporary_directory}/welcome-${welcome_index}.json"
-    jq '
-        (if has("tips-presets") then .["tips-presets"] -= ["bluefin"] else . end)
-        | (if has("commands") then .commands |= map(select(.cmd != "ujust bluefin-cli")) else . end)
-        | (if .greeting.prefix == "󱍢 " then .greeting.prefix = "" else . end)
-        | .links = [
-            {
-                "name": "source",
-                "url": "https://github.com/ptinopedila/ptinopedila"
-            },
-            {
-                "name": "issues",
-                "url": "https://github.com/ptinopedila/ptinopedila/issues"
-            },
-            {
-                "name": "docs",
-                "url": "https://github.com/ptinopedila/ptinopedila/tree/main/docs"
-            }
-        ]
-    ' "${welcome_config}" > "${temporary_welcome}"
-    install -m 0644 "${temporary_welcome}" "${welcome_config}"
-done
+python3 "$(dirname "${BASH_SOURCE[0]}")/configure-terminal-greeting.py" "${welcome_config}"
 
 community="${applications_directory}/discourse.desktop"
 documentation="${applications_directory}/documentation.desktop"

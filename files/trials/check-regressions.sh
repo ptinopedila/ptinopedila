@@ -26,5 +26,6 @@ done
 python3 tests/install-deepseek-codex.py
 python3 tests/package-audit.py
 python3 -B tests/repair-btrfs-root.py
+python3 tests/render-terminal-greeting.py
 /usr/bin/python3 tests/word-lookup.py
 echo 'All baked-image offline recipe regressions passed.'
