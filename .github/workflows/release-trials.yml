@@ -7,7 +7,7 @@ on:
         description: Testing image to publish
         type: choice
         default: both
-        options: [both, classic, utah]
+        options: [both, classic, classic-nvidia, utah]
 
 permissions:
   contents: read
@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        base: ${{ fromJSON(inputs.target == 'classic' && '["classic"]' || inputs.target == 'utah' && '["utah"]' || '["classic","utah"]') }}
+        base: ${{ fromJSON(inputs.target == 'both' && '["classic","utah"]' || format('["{0}"]', inputs.target)) }}
     concurrency:
       group: release-ptinopedila-testing-${{ matrix.base }}
       cancel-in-progress: false

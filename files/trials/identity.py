@@ -11,8 +11,8 @@ import tomllib
 from pathlib import Path
 
 variant: str = sys.argv[1]
-if variant not in {"classic", "utah"}:
-    raise SystemExit("expected classic or utah")
+if variant not in {"classic", "classic-nvidia", "utah"}:
+    raise SystemExit("expected classic, classic-nvidia or utah")
 name: str = f"ptinopedila-testing-{variant}"
 project: str = "https://github.com/ptinopedila/ptinopedila"
 image_info: Path = Path("/usr/share/ublue-os/image-info.json")
@@ -101,7 +101,7 @@ if update_launcher.exists():
 
 # Home's terminal greeting links to our source, our issues, and our documentation.
 # Classic renders a Markdown template; Utah reads a system TOML configuration.
-if variant == "classic":
+if variant in {"classic", "classic-nvidia"}:
     welcome = Path("/usr/share/ublue-os/motd/template.md")
     substitutions = {
         "[Issues](https://issues.projectbluefin.io)": f"[Issues]({project}/issues)",
