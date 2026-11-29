@@ -11,11 +11,13 @@ cp /etc/passwd /etc/group "$target/etc/"
 ln -s ../var/usrlocal "$target/usr/local"
 
 # Anaconda runs a prefix-limited pass before the first boot.
-systemd-tmpfiles --root="$target" --create --boot --prefix=/var/usrlocal
 fonts="$target/usr/local/share/fonts/homebrew"
-test ! -e "$fonts"
+systemd-tmpfiles --root="$target" --create --boot --prefix=/var/usrlocal
+test "$(stat -c '%a:%u:%g' "$fonts")" = 755:1000:0
 
-# The normal boot pass must prepare the shared directory for Homebrew.
+# An existing shared parent can have an administrator-selected mode.
+chmod 0711 "$target/var/usrlocal/share"
 systemd-tmpfiles --root="$target" --create --boot
+test "$(stat -c %a "$target/var/usrlocal/share")" = 711
 test "$fonts" -ef "$target/var/usrlocal/share/fonts/homebrew"
 test "$(stat -c '%a:%u:%g' "$fonts")" = 755:1000:0
