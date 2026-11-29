@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise supported and ambiguous root configurations without host commands."""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from io import StringIO
@@ -116,6 +116,25 @@ class RootRepairTests(unittest.TestCase):
         s["deployments"][1]["pinned"] = True
         with redirect_stdout(StringIO()):
             self.assertEqual(repair.report(s, None), "stage")
+
+    def test_unpinned_rollback_is_a_check_warning_and_an_apply_blocker(self):
+        s = legacy_snapshot()
+        s["deployments"].append({"id": "default-" + "b" * 64 + ".0", "pinned": False})
+        with (patch.object(repair, "snapshot", return_value=s),
+              patch.object(repair, "load_transaction", return_value=None),
+              patch.object(os, "geteuid", return_value=0),
+              patch.object(repair, "apply") as apply):
+            for args, expected in (([], 0), (["check"], 0), (["apply"], 1)):
+                with self.subTest(args=args), redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+                    self.assertEqual(repair.main(args), expected)
+                    message = out.getvalue() + err.getvalue()
+                    self.assertIn("compression absent", message)
+                    self.assertIn("unpinned", message)
+                    self.assertNotIn("Run apply", message)
+                    if expected == 0:
+                        self.assertIn("compress=zstd:3", message)
+                        self.assertIn("Apply blocked", message)
+                    apply.assert_not_called()
 
     def test_no_repair_on_writable_overlay(self):
         s = legacy_snapshot()

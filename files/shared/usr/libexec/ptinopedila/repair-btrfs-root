@@ -396,7 +396,7 @@ def mutation_layout(s: dict[str, Any]) -> None:
             'Write mode supports only the observed read-only OSTree composefs overlay root. This root layout needs manual review.')
 
 
-def report(s: dict[str, Any], tx: dict[str, Any] | None) -> str:
+def report(s: dict[str, Any], tx: dict[str, Any] | None, *, preview: bool = False) -> str:
     print(f"Booted deployment: {s['booted']}")
     print(f"Early root options: {s['boot_flags']}")
     print(f"Live /sysroot: subvol=root, {s['live_compression'] or 'compression absent'}")
@@ -414,11 +414,15 @@ def report(s: dict[str, Any], tx: dict[str, Any] | None) -> str:
         mutation_layout(s)
         require(not any(d.get('staged') for d in s['deployments']), 'An unrelated deployment is staged; finish it before repair.')
         require(s['booted'] == inventory(s)[0], 'The booted deployment is not selected for the next boot.')
-        require(all(d.get('booted') or d.get('pinned') for d in s['deployments']),
-                'An older unpinned deployment could be pruned by staging. Pin it manually first if it must be retained.')
         require(s['boot_compression'] is None and s['live_compression'] is None,
                 'Root compression is already partly configured. Cleanup requires a recorded intended boot; review manually.')
         print(f"Proposed early root options: subvol=root,{s['compression']}")
+        if any(not d.get('booted') and not d.get('pinned') for d in s['deployments']):
+            reason = 'An older unpinned deployment could be pruned by staging.'
+            if preview:
+                print(f'Legacy root entry found. Apply blocked: {reason}')
+                return 'blocked'
+            raise Unsafe(reason)
         print('Legacy root entry found. Run apply to save recovery data and stage the repair.')
         return 'stage'
     original_unchanged(s, tx)
@@ -515,7 +519,7 @@ def main(argv: list[str] | None = None) -> int:
             require(os.geteuid() == 0, 'apply needs root. Run ujust repair-btrfs-root apply.')
         tx = load_transaction()
         s = snapshot()
-        action = report(s, tx)
+        action = report(s, tx, preview=not writing)
         if writing and action not in ('healthy', 'pending'):
             os.umask(0o077)
             lock_fd = os.open(LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
