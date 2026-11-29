@@ -3,8 +3,9 @@ set -euo pipefail
 
 case "${1:-}" in
     classic) base=ghcr.io/ublue-os/bluefin:stable ;;
+    classic-nvidia) base=ghcr.io/ublue-os/bluefin-nvidia-open:stable ;;
     utah) base=ghcr.io/projectbluefin/utah:stable ;;
-    *) echo "Usage: $0 classic|utah" >&2; exit 2 ;;
+    *) echo "Usage: $0 classic|classic-nvidia|utah" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
 name="ptinopedila-testing-$1"

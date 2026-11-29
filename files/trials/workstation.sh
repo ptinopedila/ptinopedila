@@ -4,8 +4,8 @@
 set -euo pipefail
 
 case ${1:-} in
-    classic|utah) readonly variant=$1 ;;
-    *) echo "Usage: $0 classic|utah" >&2; exit 2 ;;
+    classic|classic-nvidia|utah) readonly variant=$1 ;;
+    *) echo "Usage: $0 classic|classic-nvidia|utah" >&2; exit 2 ;;
 esac
 if [[ $EUID -ne 0 ]] || {
     [[ ! -e /run/.containerenv && ! -e /.dockerenv ]] \
@@ -40,7 +40,7 @@ install -D -m 0644 "$source_root/shared/usr/share/zsh/site-functions/_ujust" \
 
 # Keep the actual inherited imports and Utah-specific compatible overrides.
 readonly just_directory=/usr/share/ublue-os/just
-if [[ $variant == classic ]]; then
+if [[ $variant == classic || $variant == classic-nvidia ]]; then
     python3 "$source_root/trials/remove-classic-dx-switch.py"
 fi
 if [[ ! -f $just_directory/00-ptinopedila-upstream.just ]]; then

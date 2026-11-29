@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A manual GitHub release uses the same signature policy as a deployed trial.
 set -euo pipefail
-case ${1:-} in classic|utah) ;; *) echo "Usage: $0 classic|utah" >&2; exit 2 ;; esac
+case ${1:-} in classic|classic-nvidia|utah) ;; *) echo "Usage: $0 classic|classic-nvidia|utah" >&2; exit 2 ;; esac
 : "${GITHUB_RUN_ID:?}" "${GITHUB_RUN_ATTEMPT:?}" "${GITHUB_ACTOR:?}"
 : "${GHCR_TOKEN:?}" "${SIGNING_SECRET:?}"
 name="ptinopedila-testing-$1"
