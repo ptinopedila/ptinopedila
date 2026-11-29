@@ -295,6 +295,25 @@ toggle-mac-randomization:
 
     exec sudo /usr/libexec/ptinopedila/toggle-mac-randomization
 
+# Check Btrfs root compression, or apply the repair for an older Atomic installation.
+[group('System')]
+[positional-arguments]
+repair-btrfs-root action="check":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$1" in
+        check)
+            /usr/libexec/ptinopedila/repair-btrfs-root check && exit 0
+            status=$?
+            if [[ $status == 3 ]]; then
+                exec sudo /usr/libexec/ptinopedila/repair-btrfs-root check
+            fi
+            exit "$status"
+            ;;
+        apply) exec sudo /usr/libexec/ptinopedila/repair-btrfs-root apply ;;
+        *) exec /usr/libexec/ptinopedila/repair-btrfs-root "$1" ;;
+    esac
+
 # Inspect, enable, or disable PAM faillock without replacing other authselect features.
 [group('System')]
 set-faillock action="status":

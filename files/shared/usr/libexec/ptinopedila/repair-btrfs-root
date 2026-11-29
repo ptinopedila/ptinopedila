@@ -1,0 +1,553 @@
+#!/usr/bin/python3 -I
+"""Repair only the tested Anaconda Btrfs/OSTree root layout, in two boots.
+
+No arguments or ``check`` only inspect. ``apply`` needs root and never reboots.
+Recovery records in STATE are evidence, never sufficient authority to edit /etc.
+"""
+from __future__ import annotations
+
+import base64
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import stat
+import subprocess
+import sys
+import tempfile
+from typing import Any
+
+STATE = Path('/var/lib/ptinopedila-btrfs-root-repair')
+FSTAB = Path('/etc/fstab')
+SYSROOT = Path('/sysroot')
+LOCK = Path('/run/lock/ptinopedila-btrfs-root-repair.lock')
+GRUBENV = Path('/boot/grub2/grubenv')
+PREFIX = b'# ptinopedila-repair-btrfs-root: '
+ENV = {'PATH': '/usr/sbin:/usr/bin', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'}
+
+
+class Unsafe(RuntimeError):
+    pass
+
+
+class NeedsRoot(Unsafe):
+    pass
+
+
+def require(condition: bool, reason: str) -> None:
+    if not condition:
+        raise Unsafe(reason)
+
+
+def run(*args: str) -> str:
+    result = subprocess.run(args, check=False, text=True, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, env=ENV, cwd='/')
+    if result.returncode and os.geteuid() != 0 and any(phrase in result.stderr.lower()
+            for phrase in ('permission denied', 'requires root', 'must be run as root', 'must be executed as the root user', 'not authorized')):
+        raise NeedsRoot(f'{args[0]} needs permission to inspect this system.')
+    require(result.returncode == 0,
+            f"{' '.join(args)} failed: {result.stderr.strip() or result.stdout.strip()}")
+    return result.stdout.strip()
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def stable_args(args: list[str]) -> list[str]:
+    # OSTree regenerates its locator when deploying. BOOT_IMAGE is GRUB's token.
+    return [a for a in args if not a.startswith(('ostree=', 'BOOT_IMAGE='))]
+
+
+def tokens(text: str) -> list[str]:
+    return shlex.split(text)
+
+
+def rootflags(args: list[str]) -> str:
+    found = [a[len('rootflags='):] for a in args if a.startswith('rootflags=')]
+    require(len(found) == 1, 'Expected exactly one rootflags kernel argument.')
+    require(len(found[0].split(',')) == len(set(found[0].split(','))),
+            'Duplicate rootflags options need manual review.')
+    return found[0]
+
+
+def compression(options: list[str], required: bool = True) -> str | None:
+    found = [o for o in options if o.startswith(('compress=', 'compress-force='))]
+    require(len(found) <= 1, 'Conflicting compression options need manual review.')
+    if not found:
+        require(not required, 'No configured compression policy was found.')
+        return None
+    require(bool(re.fullmatch(r'compress(?:-force)?=(?:zstd(?::(?:[1-9]|1[0-5]))?|zlib(?::[1-9])?|lzo)', found[0])),
+            'This compression policy is outside the supported repair layout.')
+    return found[0]
+
+
+def canonical_compression(option: str) -> str:
+    return re.sub(r'=(zstd|zlib)$', r'=\1:3', option)
+
+
+def known_flags(flags: str) -> str | None:
+    opts = flags.split(',')
+    require(opts.count('subvol=root') == 1,
+            'Only the tested subvol=root layout is supported.')
+    comp = compression(opts, False)
+    require(set(opts) <= {'subvol=root', comp},
+            'Unrecognized early-root mount options need manual review.')
+    return comp
+
+
+def read_regular(path: Path) -> bytes:
+    flags = os.O_RDONLY | os.O_NOFOLLOW
+    if os.geteuid() == 0:
+        flags |= os.O_NOATIME
+    fd = os.open(path, flags)
+    try:
+        require(stat.S_ISREG(os.fstat(fd).st_mode), f'{path} must be a regular file.')
+        with os.fdopen(fd, 'rb', closefd=False) as source:
+            return source.read()
+    finally:
+        os.close(fd)
+
+
+def parse_fstab(data: bytes) -> tuple[int | None, str | None, str | None]:
+    roots: list[tuple[int, list[str]]] = []
+    for i, line in enumerate(data.splitlines(keepends=True)):
+        if not line.strip() or line.lstrip().startswith(b'#'):
+            continue
+        fields = line.decode('utf-8').split()
+        require(len(fields) >= 4, 'Malformed fstab entry needs manual review.')
+        if fields[1] == '/':
+            roots.append((i, fields))
+    require(len(roots) <= 1, 'Multiple fstab root entries need manual review.')
+    if not roots:
+        return None, None, None
+    index, fields = roots[0]
+    require(len(fields) == 6 and fields[2] == 'btrfs' and fields[4:] == ['0', '0'],
+            'The fstab root entry is outside the tested Btrfs layout.')
+    require(bool(re.fullmatch(r'UUID=[0-9a-fA-F-]{36}', fields[0])),
+            'Only a UUID-addressed root filesystem is supported.')
+    opts = fields[3].split(',')
+    require(len(opts) == len(set(opts)), 'Duplicate fstab root options need manual review.')
+    comp = compression(opts)
+    require(opts.count('subvol=root') == 1, 'Only fstab subvol=root is supported.')
+    allowed = {'subvol=root', comp, 'ro', 'rw', 'defaults'}
+    # These options belong to fstab/systemd, never to rootflags.
+    unknown = [o for o in opts if o not in allowed and not re.fullmatch(
+        r'x-systemd.device-timeout=(?:0|[1-9][0-9]*(?:s|min)?)', o)]
+    require(not unknown, f'Unrecognized fstab root options: {", ".join(unknown)}')
+    require(not ('ro' in opts and 'rw' in opts), 'Conflicting fstab ro/rw options.')
+    return index, fields[0], comp
+
+
+def identity(deployment: dict[str, Any]) -> str:
+    value = deployment.get('id', '')
+    require(bool(re.fullmatch(r'[A-Za-z0-9_-]+-[0-9a-f]{64}\.[0-9]+', value)),
+            'Unrecognized OSTree deployment identity.')
+    return value
+
+
+def deploy_etc(deployment: dict[str, Any]) -> Path:
+    value = identity(deployment)
+    stateroot, suffix = value.rsplit('-', 1)
+    return SYSROOT / 'ostree/deploy' / stateroot / 'deploy' / suffix / 'etc'
+
+
+def mount(target: str) -> dict[str, Any]:
+    mounts = json.loads(run('/usr/bin/findmnt', '--json', '--mountpoint', target,
+                            '-o', 'TARGET,SOURCE,FSTYPE,FSROOT,OPTIONS,UUID'))['filesystems']
+    require(len(mounts) == 1 and mounts[0]['target'] == target,
+            f'Expected a distinct mount at {target}.')
+    return mounts[0]
+
+
+def snapshot() -> dict[str, Any]:
+    status = json.loads(run('/usr/bin/rpm-ostree', 'status', '--json'))
+    require(not status.get('transaction'), 'An rpm-ostree transaction is active; retry when it finishes.')
+    deployments = status.get('deployments', [])
+    require(bool(deployments), 'No OSTree deployments were found.')
+    require(len({identity(d) for d in deployments}) == len(deployments), 'Duplicate deployment identities.')
+    booted = [d for d in deployments if d.get('booted')]
+    require(len(booted) == 1, 'Cannot identify exactly one booted deployment.')
+    b = booted[0]
+    require(sum(bool(d.get('staged')) for d in deployments) <= 1, 'Multiple staged deployments.')
+    # bootc also detects a queued rollback/default boot selection, where supported.
+    bc = json.loads(run('/usr/bin/bootc', 'status', '--json'))
+    require(bc.get('spec', {}).get('bootOrder') in (None, 'default'),
+            'A nondefault boot order is selected; finish or cancel it manually first.')
+    bs = bc.get('status', {})
+    require(not bs.get('rollbackQueued'), 'A rollback is queued; no repair changes are safe.')
+    require(isinstance(bs.get('booted'), dict), 'bootc cannot identify the booted deployment.')
+    if bs['booted'].get('ostree'):
+        bo = bs['booted']['ostree']
+        require(identity(b) == f"{bo['stateroot']}-{bo['checksum']}.{bo['deploySerial']}",
+                'bootc and rpm-ostree disagree about the booted deployment.')
+    args: dict[str, list[str]] = {}
+    for i, d in enumerate(deployments):
+        args[identity(d)] = tokens(run('/usr/bin/rpm-ostree', 'kargs', f'--deploy-index={i}'))
+    live = tokens(Path('/proc/cmdline').read_text())
+    require(stable_args(live) == stable_args(args[identity(b)]),
+            'Live kernel arguments differ from the booted deployment configuration.')
+    backing = mount('/sysroot')
+    require(backing['fstype'] == 'btrfs' and backing['fsroot'] == '/root',
+            'Only the tested Btrfs /sysroot mount with FSROOT=/root is supported.')
+    etc = mount('/etc')
+    expected_fsroot = '/root/' + str(deploy_etc(b).relative_to(SYSROOT))
+    require(etc['fstype'] == 'btrfs' and etc['fsroot'] == expected_fsroot,
+            '/etc is not the booted deployment\'s separate Btrfs bind mount.')
+    require(os.path.samefile('/etc', deploy_etc(b)), 'Active /etc does not belong to the booted deployment.')
+    data = read_regular(FSTAB)
+    index, source, comp = parse_fstab(data)
+    boot_flags = rootflags(args[identity(b)])
+    boot_comp = known_flags(boot_flags)
+    root_sources = [a[len('root='):] for a in live if a.startswith('root=')]
+    require(len(root_sources) == 1 and root_sources[0].startswith('UUID='), 'Unexpected root kernel argument.')
+    require(root_sources[0][5:].lower() == str(backing.get('uuid', '')).lower(),
+            'Kernel root UUID differs from the actual Btrfs filesystem.')
+    if source:
+        require(source.lower() == root_sources[0].lower(), 'fstab root UUID differs from the booted filesystem.')
+    live_comp = compression(backing['options'].split(','), False)
+    result = {'deployments': deployments, 'booted': identity(b), 'args': args,
+              'root_mount': mount('/'),
+              'fstab': data, 'root_line': index, 'compression': comp,
+              'boot_compression': boot_comp, 'live_compression': live_comp,
+              'boot_flags': boot_flags, 'boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip()}
+    # Detect a deployment change while collecting arguments and mount evidence.
+    end = json.loads(run('/usr/bin/rpm-ostree', 'status', '--json'))
+    require(not end.get('transaction') and end.get('deployments') == deployments,
+            'Deployment state changed during inspection; retry.')
+    return result
+
+
+def inventory(s: dict[str, Any]) -> list[str]:
+    return [identity(d) for d in s['deployments']]
+
+
+def secure_directory(path: Path) -> None:
+    info = path.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o700,
+            f'{path} must be a root-owned directory with mode 0700.')
+
+
+def load_transaction() -> dict[str, Any] | None:
+    if not STATE.exists() and not STATE.is_symlink():
+        return None
+    secure_directory(STATE)
+    try:
+        for name in ('transaction.json', 'original-fstab'):
+            info = (STATE / name).lstat()
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o600,
+                    f'Unsafe recovery file {STATE / name}.')
+        tx = json.loads(read_regular(STATE / 'transaction.json'))
+        require(tx.get('version') == 1, 'Unknown repair transaction version.')
+        require(sha(read_regular(STATE / 'original-fstab')) == tx['fstab_sha256'], 'Recovery fstab backup changed.')
+        return tx
+    except PermissionError as error:
+        raise NeedsRoot('Recovery data is root-only.') from error
+
+
+def fsync_dir(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def atomic_write(path: Path, data: bytes, metadata: dict[str, Any] | None = None,
+                 expected: bytes | None = None) -> None:
+    fd, name = tempfile.mkstemp(prefix=f'.{path.name}.repair-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'wb') as output:
+            output.write(data)
+            output.flush()
+            if metadata:
+                os.fchown(output.fileno(), metadata['uid'], metadata['gid'])
+                os.fchmod(output.fileno(), metadata['mode'])
+                for key, value in metadata['xattrs'].items():
+                    os.setxattr(output.fileno(), key, base64.b64decode(value))
+                # No cp/copystat helper may silently discard a SELinux label.
+                actual = {k: base64.b64encode(os.getxattr(output.fileno(), k)).decode()
+                          for k in os.listxattr(output.fileno())}
+                require(actual == metadata['xattrs'], 'Cannot preserve the exact fstab extended attributes.')
+                os.utime(output.fileno(), ns=(metadata['atime_ns'], metadata['mtime_ns']))
+            os.fsync(output.fileno())
+        if expected is not None:
+            require(read_regular(path) == expected, 'fstab changed immediately before replacement.')
+        os.replace(name, path)
+        fsync_dir(path.parent)
+    finally:
+        if os.path.lexists(name):
+            os.unlink(name)
+
+
+def metadata(path: Path) -> dict[str, Any]:
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1,
+            'fstab must be a root-owned regular file with exactly one hard link.')
+    require(not stat.S_IMODE(info.st_mode) & 0o022, 'fstab is writable by another user.')
+    return {'uid': info.st_uid, 'gid': info.st_gid, 'mode': stat.S_IMODE(info.st_mode),
+            'atime_ns': info.st_atime_ns, 'mtime_ns': info.st_mtime_ns,
+            'xattrs': {k: base64.b64encode(os.getxattr(path, k, follow_symlinks=False)).decode()
+                       for k in os.listxattr(path, follow_symlinks=False)}}
+
+
+def same_metadata(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    # Normal boot reads fstab. Its access time is not configuration evidence.
+    return {k: v for k, v in left.items() if k != 'atime_ns'} == {
+        k: v for k, v in right.items() if k != 'atime_ns'}
+
+
+def save(tx: dict[str, Any]) -> None:
+    atomic_write(STATE / 'transaction.json', (json.dumps(tx, indent=2) + '\n').encode())
+
+
+def create_transaction(s: dict[str, Any]) -> dict[str, Any]:
+    meta = metadata(FSTAB)
+    desired = f"subvol=root,{s['compression']}"
+    old_args = s['args'][s['booted']]
+    expected = [a for a in stable_args(old_args) if not a.startswith('rootflags=')] + ['rootflags=' + desired]
+    tx = {'version': 1, 'phase': 'prepared', 'original': s['booted'],
+          'original_boot_id': s['boot_id'], 'inventory': inventory(s),
+          'original_args': s['args'],
+          'fstab_sha256': sha(s['fstab']), 'metadata': meta,
+          'compression': s['compression'], 'desired_flags': desired, 'expected_args': expected,
+          'target': None}
+    temp = Path(tempfile.mkdtemp(prefix='.ptinopedila-btrfs-repair-', dir=STATE.parent))
+    try:
+        atomic_write(temp / 'original-fstab', s['fstab'])
+        atomic_write(temp / 'transaction.json', (json.dumps(tx, indent=2) + '\n').encode())
+        # An interrupted preparation leaves only an unused temporary directory.
+        require(not STATE.exists(), 'Another recovery directory appeared; stopping.')
+        os.rename(temp, STATE)
+        fsync_dir(STATE.parent)
+    finally:
+        if temp.exists():
+            for child in temp.iterdir():
+                child.unlink()
+            temp.rmdir()
+    return tx
+
+
+def original_unchanged(s: dict[str, Any], tx: dict[str, Any]) -> None:
+    require(tx['original'] in inventory(s), 'The saved original deployment is no longer available.')
+    original = next(d for d in s['deployments'] if identity(d) == tx['original'])
+    require(sha(read_regular(deploy_etc(original) / 'fstab')) == tx['fstab_sha256'],
+            'The original deployment fstab changed; stopping for manual review.')
+    for key, args in tx['original_args'].items():
+        require(key in s['args'] and stable_args(s['args'][key]) == stable_args(args),
+                'A saved deployment or its arguments changed; stopping for manual review.')
+
+
+def intended(s: dict[str, Any], tx: dict[str, Any]) -> str | None:
+    extra = [d for d in s['deployments'] if identity(d) not in tx['inventory']]
+    if not extra:
+        require(inventory(s) == tx['inventory'], 'Deployment order changed since preparation.')
+        return None
+    require(len(extra) == 1, 'Unrelated deployments appeared during the repair.')
+    d = extra[0]
+    key = identity(d)
+    require(d['checksum'] == tx['original'].rsplit('-', 1)[1].split('.')[0]
+            and key.rsplit('-', 1)[0] == tx['original'].rsplit('-', 1)[0],
+            'The new deployment is an unrelated update.')
+    require(inventory(s) == [key] + tx['inventory'], 'Unexpected deployment order or default boot selection.')
+    require(stable_args(s['args'][key]) == tx['expected_args'], 'The new deployment has unexpected kernel arguments.')
+    require(tx['target'] in (None, key), 'The intended deployment identity changed.')
+    require(d.get('staged') or s['booted'] == key, 'The intended deployment is neither staged nor booted.')
+    return key
+
+
+def live_matches(s: dict[str, Any], comp: str) -> bool:
+    return (s['boot_compression'] is not None and s['live_compression'] is not None
+            and canonical_compression(s['boot_compression']) == canonical_compression(comp)
+            and canonical_compression(s['live_compression']) == canonical_compression(comp))
+
+
+def guard_grub_next_entry() -> None:
+    # The tested Classic GRUB installation uses this existing regular file.
+    # Pre-read it so an inspection can never create a missing environment.
+    before = read_regular(GRUBENV)
+    output = run('/usr/bin/grub2-editenv', str(GRUBENV), 'list')
+    require(read_regular(GRUBENV) == before, 'GRUB environment changed during inspection; retry.')
+    entries: dict[str, str] = {}
+    for line in output.splitlines():
+        key, separator, value = line.partition('=')
+        require(bool(separator) and bool(key) and key not in entries,
+                'Unrecognized GRUB environment output needs manual review.')
+        entries[key] = value
+    raw_next = [line[len(b'next_entry='):] for line in before.splitlines()
+                if line.startswith(b'next_entry=')]
+    require(len(raw_next) <= 1, 'Duplicate GRUB next_entry values need manual review.')
+    require(not entries.get('next_entry', '') and not any(raw_next),
+            'GRUB has a one-shot next_entry selected. Finish or cancel that selection manually before repair; it was left unchanged.')
+
+
+def mutation_layout(s: dict[str, Any]) -> None:
+    guard_grub_next_entry()
+    root = s['root_mount']
+    opts = root['options'].split(',')
+    require(root['source'] == 'composefs' and root['fstype'] == 'overlay'
+            and root['fsroot'] == '/' and 'ro' in opts and 'rw' not in opts
+            and 'lowerdir+=/run/ostree/.private/cfsroot-lower' in opts
+            and 'datadir+=/sysroot/ostree/repo/objects' in opts
+            and not any(o.startswith(('upperdir', 'workdir')) for o in opts),
+            'Write mode supports only the observed read-only OSTree composefs overlay root. This root layout needs manual review.')
+
+
+def report(s: dict[str, Any], tx: dict[str, Any] | None) -> str:
+    print(f"Booted deployment: {s['booted']}")
+    print(f"Early root options: {s['boot_flags']}")
+    print(f"Live /sysroot: subvol=root, {s['live_compression'] or 'compression absent'}")
+    remount = run('/usr/bin/systemctl', 'show', 'systemd-remount-fs.service',
+                  '--property=Result,ExecMainStatus')
+    print('Remount service: ' + remount.replace('\n', ', '))
+    if set(remount.splitlines()) != {'Result=success', 'ExecMainStatus=0'}:
+        print('Remount service has not succeeded on this boot. After cleanup, reboot and verify it again; inspect journalctl -b -u systemd-remount-fs.service if it still fails.')
+    if s['root_line'] is None:
+        require(s['boot_compression'] is not None and live_matches(s, s['boot_compression']),
+                'No legacy root entry exists, but early and live compression do not agree.')
+        print('Healthy root configuration: no repair is needed. No changes.')
+        return 'healthy'
+    if tx is None:
+        mutation_layout(s)
+        require(not any(d.get('staged') for d in s['deployments']), 'An unrelated deployment is staged; finish it before repair.')
+        require(s['booted'] == inventory(s)[0], 'The booted deployment is not selected for the next boot.')
+        require(all(d.get('booted') or d.get('pinned') for d in s['deployments']),
+                'An older unpinned deployment could be pruned by staging. Pin it manually first if it must be retained.')
+        require(s['boot_compression'] is None and s['live_compression'] is None,
+                'Root compression is already partly configured. Cleanup requires a recorded intended boot; review manually.')
+        print(f"Proposed early root options: subvol=root,{s['compression']}")
+        print('Legacy root entry found. Run apply to save recovery data and stage the repair.')
+        return 'stage'
+    original_unchanged(s, tx)
+    target = intended(s, tx)
+    if target is None:
+        mutation_layout(s)
+        require(s['booted'] == tx['original'] and sha(s['fstab']) == tx['fstab_sha256'],
+                'Interrupted preparation no longer matches the original system.')
+        require(s['boot_id'] == tx['original_boot_id'], 'Preparation crossed an unexpected reboot; review recovery data.')
+        print('Preparation was interrupted. Run apply to retry staging from saved evidence.')
+        return 'stage'
+    if s['booted'] == tx['original']:
+        require(sha(s['fstab']) == tx['fstab_sha256'], 'Active fstab changed after staging.')
+        print(f'Repair pending in {target}. Reboot when convenient, then run check and apply.')
+        return 'pending'
+    require(s['booted'] == target and s['boot_id'] != tx['original_boot_id'], 'The intended deployment has not booted normally.')
+    require(not any(d.get('staged') for d in s['deployments']), 'A deployment is staged; finish or cancel it before cleanup.')
+    require(live_matches(s, tx['compression']), 'The intended boot does not have the expected live compression.')
+    original = read_regular(STATE / 'original-fstab')
+    mutation_layout(s)
+    require(s['fstab'] == original, 'The active fstab changed; refusing to overwrite it.')
+    require(same_metadata(metadata(FSTAB), tx['metadata']), 'fstab metadata changed since preparation.')
+    print('Intended boot and live compression verified. Run apply to disable the exact obsolete root entry.')
+    return 'cleanup'
+
+
+def unchanged(before: dict[str, Any], after: dict[str, Any]) -> None:
+    require(before == after, 'System state changed between preview and apply; retry check.')
+
+
+def apply(s: dict[str, Any], tx: dict[str, Any] | None, action: str) -> None:
+    if action in ('healthy', 'pending'):
+        return
+    unchanged(s, snapshot())
+    if action == 'stage':
+        tx = tx or create_transaction(s)
+        current = snapshot()
+        original_unchanged(current, tx)
+        require(intended(current, tx) is None and current['booted'] == tx['original'],
+                'Deployment selection changed before staging.')
+        require(sha(current['fstab']) == tx['fstab_sha256'] and same_metadata(metadata(FSTAB), tx['metadata']),
+                'fstab changed before staging.')
+        tx['phase'] = 'staging'
+        save(tx)
+        mutation_layout(current)
+        old = rootflags(tx['original_args'][tx['original']])
+        run('/usr/bin/rpm-ostree', 'kargs', '--deploy-index=0',
+            '--delete=rootflags=' + old, '--append=rootflags=' + tx['desired_flags'])
+        after = snapshot()
+        original_unchanged(after, tx)
+        target = intended(after, tx)
+        require(target is not None, 'The staging command did not produce the intended deployment.')
+        require(sha(after['fstab']) == tx['fstab_sha256'], 'Active fstab changed during staging.')
+        tx['target'] = target
+        tx['phase'] = 'pending'
+        save(tx)
+        print(f'Staged and verified {target}. Reboot when convenient. Recovery data: {STATE}')
+        return
+    require(action == 'cleanup' and tx is not None, 'Unknown repair action.')
+    # Persist the target before cleanup even if staging was interrupted after commit.
+    tx['target'] = intended(s, tx)
+    tx['phase'] = 'cleaning'
+    save(tx)
+    unchanged(s, snapshot())
+    lines = s['fstab'].splitlines(keepends=True)
+    lines[s['root_line']] = PREFIX + lines[s['root_line']]
+    mutation_layout(s)
+    require(same_metadata(metadata(FSTAB), tx['metadata']), 'fstab metadata changed before replacement.')
+    cleaned = b''.join(lines)
+    atomic_write(FSTAB, cleaned, tx['metadata'], expected=s['fstab'])
+    after = snapshot()
+    original_unchanged(after, tx)
+    require(intended(after, tx) == tx['target'] and after['fstab'] == cleaned
+            and same_metadata(metadata(FSTAB), tx['metadata']),
+            'Cleanup verification failed; retain recovery data.')
+    require(report(after, tx) == 'healthy', 'Cleanup verification failed; retain recovery data.')
+    tx['phase'] = 'complete'
+    save(tx)
+    print(f'Cleanup verified. Recovery data retained in {STATE}. Reboot when convenient, then check the remount service.')
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv in (['--help'], ['-h']):
+        print('Usage: repair-btrfs-root [check|apply]\ncheck is read-only. apply needs root and never reboots.')
+        return 0
+    if argv not in ([], ['check'], ['apply']):
+        print('Usage: repair-btrfs-root [check|apply]', file=sys.stderr)
+        return 2
+    lock_fd: int | None = None
+    try:
+        writing = argv == ['apply']
+        if writing:
+            require(os.geteuid() == 0, 'apply needs root. Run ujust repair-btrfs-root apply.')
+        tx = load_transaction()
+        s = snapshot()
+        action = report(s, tx)
+        if writing and action not in ('healthy', 'pending'):
+            os.umask(0o077)
+            lock_fd = os.open(LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+            info = os.fstat(lock_fd)
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o600,
+                    'Unsafe repair lock file.')
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise Unsafe('Another repair helper is running; retry after it finishes.') from error
+            # A second helper may have finished while this invocation inspected.
+            tx = load_transaction()
+            current = snapshot()
+            unchanged(s, current)
+            action = report(current, tx)
+            apply(current, tx, action)
+        return 0
+    except (NeedsRoot, PermissionError) as error:
+        print(f'Stopped: {error}', file=sys.stderr)
+        if os.geteuid() != 0 and argv != ['apply']:
+            print('Run sudo /usr/libexec/ptinopedila/repair-btrfs-root check for a read-only report.', file=sys.stderr)
+            return 3
+        return 1
+    except (Unsafe, OSError, ValueError, KeyError, TypeError, AttributeError, IndexError) as error:
+        print(f'Stopped: {error}', file=sys.stderr)
+        if STATE.exists():
+            print(f'Recovery data retained in {STATE}; do not delete it to bypass a guard.', file=sys.stderr)
+        return 1
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

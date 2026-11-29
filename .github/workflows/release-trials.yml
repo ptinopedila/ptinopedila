@@ -2,6 +2,12 @@ name: Release workstation testing images
 
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: Testing image to publish
+        type: choice
+        default: both
+        options: [both, classic, utah]
 
 permissions:
   contents: read
@@ -15,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        base: [classic, utah]
+        base: ${{ fromJSON(inputs.target == 'classic' && '["classic"]' || inputs.target == 'utah' && '["utah"]' || '["classic","utah"]') }}
     concurrency:
       group: release-ptinopedila-testing-${{ matrix.base }}
       cancel-in-progress: false

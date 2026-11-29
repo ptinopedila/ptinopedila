@@ -76,6 +76,7 @@ jobs:
           tests/cups-recipes.sh
           tests/secureblue-sysctl.sh
           tests/set-faillock.sh
+          python3 -B tests/repair-btrfs-root.py
           tests/ujust-zsh-completion.sh
           tests/remove-inherited-ujust-recipes.sh
           tests/build-managed-flatpak-list.sh
