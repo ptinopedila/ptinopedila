@@ -225,6 +225,10 @@ def inventory(s: dict[str, Any]) -> list[str]:
     return [identity(d) for d in s['deployments']]
 
 
+def expiring_rollbacks(s: dict[str, Any]) -> list[dict[str, Any]]:
+    return [d for d in s['deployments'] if not d.get('booted') and not d.get('pinned')]
+
+
 def secure_directory(path: Path) -> None:
     info = path.lstat()
     require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o700,
@@ -241,7 +245,16 @@ def load_transaction() -> dict[str, Any] | None:
             require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o600,
                     f'Unsafe recovery file {STATE / name}.')
         tx = json.loads(read_regular(STATE / 'transaction.json'))
-        require(tx.get('version') == 1, 'Unknown repair transaction version.')
+        require(tx.get('version') in (1, 2), 'Unknown repair transaction version.')
+        if tx['version'] == 2:
+            pinned = set(tx['pinned'])
+            optional = set(tx['may_expire'])
+            require(not pinned & optional and tx['original'] not in optional
+                    and pinned | optional | {tx['original']} == set(tx['inventory']),
+                    'Invalid rollback retention record.')
+        else:
+            # Older transactions required every prior deployment to survive.
+            require('may_expire' not in tx and 'pinned' not in tx, 'Unexpected legacy retention record.')
         require(sha(read_regular(STATE / 'original-fstab')) == tx['fstab_sha256'], 'Recovery fstab backup changed.')
         return tx
     except PermissionError as error:
@@ -309,8 +322,10 @@ def create_transaction(s: dict[str, Any]) -> dict[str, Any]:
     desired = f"subvol=root,{s['compression']}"
     old_args = s['args'][s['booted']]
     expected = [a for a in stable_args(old_args) if not a.startswith('rootflags=')] + ['rootflags=' + desired]
-    tx = {'version': 1, 'phase': 'prepared', 'original': s['booted'],
+    tx = {'version': 2, 'phase': 'prepared', 'original': s['booted'],
           'original_boot_id': s['boot_id'], 'inventory': inventory(s),
+          'may_expire': [identity(d) for d in expiring_rollbacks(s)],
+          'pinned': [identity(d) for d in s['deployments'] if d.get('pinned')],
           'original_args': s['args'],
           'fstab_sha256': sha(s['fstab']), 'metadata': meta,
           'compression': s['compression'], 'desired_flags': desired, 'expected_args': expected,
@@ -337,11 +352,22 @@ def original_unchanged(s: dict[str, Any], tx: dict[str, Any]) -> None:
     require(sha(read_regular(deploy_etc(original) / 'fstab')) == tx['fstab_sha256'],
             'The original deployment fstab changed; stopping for manual review.')
     for key, args in tx['original_args'].items():
+        if key not in s['args'] and key in tx.get('may_expire', []):
+            # intended() checks the full inventory and the boot where pruning is allowed.
+            continue
         require(key in s['args'] and stable_args(s['args'][key]) == stable_args(args),
                 'A saved deployment or its arguments changed; stopping for manual review.')
 
 
 def intended(s: dict[str, Any], tx: dict[str, Any]) -> str | None:
+    if 'pinned' in tx:
+        require({identity(d) for d in s['deployments'] if d.get('pinned')} == set(tx['pinned']),
+                'Deployment pins changed since preparation.')
+    else:
+        # The previous recipe prepared a transaction only if all older entries were pinned.
+        require(all(d.get('pinned') for d in s['deployments']
+                    if identity(d) in tx['inventory'] and identity(d) != tx['original']),
+                'An older deployment lost its pin since the legacy repair was prepared.')
     extra = [d for d in s['deployments'] if identity(d) not in tx['inventory']]
     if not extra:
         require(inventory(s) == tx['inventory'], 'Deployment order changed since preparation.')
@@ -352,7 +378,12 @@ def intended(s: dict[str, Any], tx: dict[str, Any]) -> str | None:
     require(d['checksum'] == tx['original'].rsplit('-', 1)[1].split('.')[0]
             and key.rsplit('-', 1)[0] == tx['original'].rsplit('-', 1)[0],
             'The new deployment is an unrelated update.')
-    require(inventory(s) == [key] + tx['inventory'], 'Unexpected deployment order or default boot selection.')
+    expected = tx['inventory']
+    if s['booted'] == key and s['boot_id'] != tx['original_boot_id']:
+        # Finalization can drop only the specific rollbacks approved at preparation.
+        present = set(inventory(s))
+        expected = [i for i in expected if i in present or i not in tx.get('may_expire', [])]
+    require(inventory(s) == [key] + expected, 'Unexpected deployment order or default boot selection.')
     require(stable_args(s['args'][key]) == tx['expected_args'], 'The new deployment has unexpected kernel arguments.')
     require(tx['target'] in (None, key), 'The intended deployment identity changed.')
     require(d.get('staged') or s['booted'] == key, 'The intended deployment is neither staged nor booted.')
@@ -396,7 +427,7 @@ def mutation_layout(s: dict[str, Any]) -> None:
             'Write mode supports only the observed read-only OSTree composefs overlay root. This root layout needs manual review.')
 
 
-def report(s: dict[str, Any], tx: dict[str, Any] | None, *, preview: bool = False) -> str:
+def report(s: dict[str, Any], tx: dict[str, Any] | None) -> str:
     print(f"Booted deployment: {s['booted']}")
     print(f"Early root options: {s['boot_flags']}")
     print(f"Live /sysroot: subvol=root, {s['live_compression'] or 'compression absent'}")
@@ -417,12 +448,16 @@ def report(s: dict[str, Any], tx: dict[str, Any] | None, *, preview: bool = Fals
         require(s['boot_compression'] is None and s['live_compression'] is None,
                 'Root compression is already partly configured. Cleanup requires a recorded intended boot; review manually.')
         print(f"Proposed early root options: subvol=root,{s['compression']}")
-        if any(not d.get('booted') and not d.get('pinned') for d in s['deployments']):
-            reason = 'An older unpinned deployment could be pruned by staging.'
-            if preview:
-                print(f'Legacy root entry found. Apply blocked: {reason}')
-                return 'blocked'
-            raise Unsafe(reason)
+        at_risk = expiring_rollbacks(s)
+        if at_risk:
+            print('These older unpinned deployments may expire when you reboot into the repair:')
+            for d in at_risk:
+                image = d.get('container-image-reference') or d.get('osname', 'OSTree')
+                print(f"  {image}  {d.get('version', '')}  {identity(d)}")
+            print('The current deployment will be your rollback. Existing pins are preserved.')
+            for d in s['deployments']:
+                if d.get('pinned'):
+                    print(f"  Pinned: {d.get('container-image-reference', '')}  {identity(d)}")
         print('Legacy root entry found. Run apply to save recovery data and stage the repair.')
         return 'stage'
     original_unchanged(s, tx)
@@ -519,8 +554,17 @@ def main(argv: list[str] | None = None) -> int:
             require(os.geteuid() == 0, 'apply needs root. Run ujust repair-btrfs-root apply.')
         tx = load_transaction()
         s = snapshot()
-        action = report(s, tx, preview=not writing)
+        action = report(s, tx)
         if writing and action not in ('healthy', 'pending'):
+            if tx is None and action == 'stage' and expiring_rollbacks(s):
+                require(sys.stdin.isatty(), 'Run apply interactively to confirm which rollbacks may expire.')
+                try:
+                    answer = input('Allow the listed unpinned deployments to expire and stage the repair? [y/N] ')
+                except (EOFError, KeyboardInterrupt):
+                    answer = ''
+                if answer.strip().lower() not in ('y', 'yes'):
+                    print('Cancelled. No changes.')
+                    return 0
             os.umask(0o077)
             lock_fd = os.open(LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
             info = os.fstat(lock_fd)
@@ -531,7 +575,7 @@ def main(argv: list[str] | None = None) -> int:
             except BlockingIOError as error:
                 raise Unsafe('Another repair helper is running; retry after it finishes.') from error
             # A second helper may have finished while this invocation inspected.
-            tx = load_transaction()
+            require(tx == load_transaction(), 'Repair state changed during confirmation; run check again.')
             current = snapshot()
             unchanged(s, current)
             action = report(current, tx)
