@@ -16,6 +16,7 @@ podman run "${options[@]}" --security-opt label=disable --volume "$PWD:/src:ro" 
     XDG_CACHE_HOME=/tmp XDG_CONFIG_HOME=$(mktemp -d) GSETTINGS_BACKEND=dconf \
         /usr/bin/python3 /src/tests/desktop-menu.py "$1"
     bash /src/tests/desktop-branding.sh
+    bash /src/tests/brew-fonts-install-root.sh
     systemd-tmpfiles --create /usr/lib/tmpfiles.d/ptinopedila-brew-fonts.conf
     test "$(stat -c "%a:%u" /usr/local/share/fonts/homebrew)" = 755:1000
     grep -Fxq HOMEBREW_CASK_OPTS=--fontdir=/usr/local/share/fonts/homebrew /etc/homebrew/brew.env
