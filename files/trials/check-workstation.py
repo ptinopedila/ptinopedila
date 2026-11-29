@@ -35,6 +35,8 @@ for recipe, action in [('setup-vms', 'setup'), ('toggle-vms', 'toggle')]:
     definition = subprocess.check_output(['ujust', '--show', recipe], text=True)
     assert f'/usr/libexec/ptinopedila/manage-vm-flatpaks {action}' in definition, definition
 
+subprocess.run(['ujust', 'repair-btrfs-root', '--help'], check=True)
+
 def run_checked(*arguments, **keywords):
     try:
         return subprocess.run(*arguments, **keywords)
