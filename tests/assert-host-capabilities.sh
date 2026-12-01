@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Headless checks for the production host tools added to the trial images.
+# Check host tools and their shared libraries inside a finished Classic image.
 set -euo pipefail
 for executable in sensors smartctl ddccontrol gddccontrol file-roller \
     zenity xdg-terminal-exec wl-copy wl-paste; do

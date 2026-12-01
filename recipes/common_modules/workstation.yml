@@ -30,6 +30,8 @@ modules:
         grep -Fxq "$line" "$entry" || sed -i "1i $line" "$entry"
         line='import "/usr/share/ptinopedila/developer.just"'
         grep -Fxq "$line" "$entry" || sed -i "1i $line" "$entry"
+        line='import "/usr/share/ublue-os/just/60-bonedigger.just"'
+        grep -Fxq "$line" "$entry" || printf '%s\n' "$line" >> "$entry"
         just --justfile "$entry" --show devmode | grep -Fxq '    @/usr/libexec/ptinopedila/developer-tools'
         just --justfile "$entry" --show toggle-devmode | grep -Fxq 'toggle-devmode: devmode'
         for recipe in setup-vms toggle-vms; do

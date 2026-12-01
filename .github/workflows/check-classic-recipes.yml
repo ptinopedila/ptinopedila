@@ -62,6 +62,7 @@ jobs:
             -i --entrypoint python3 "${refs[0]}" - < tests/render-terminal-greeting.py
           podman run --rm --pull=never --network=none --user 1000:1000 \
             -i --entrypoint bash "${refs[0]}" -s < files/scripts/assert-workstation-recipes.sh
+          podman run --rm --pull=never --network=none --user 1000:1000 --entrypoint ujust "${refs[0]}" --show report
           podman run --rm --pull=never --network=none --user 0:0 \
             -i --entrypoint bash "${refs[0]}" -s < tests/brew-fonts-install-root.sh
 
