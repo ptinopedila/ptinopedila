@@ -8,6 +8,9 @@ on:
       - 'files/**'
       - 'tests/ujust-tab-completion.sh'
       - 'tests/render-terminal-greeting.py'
+      - 'tests/desktop-menu.py'
+      - 'tests/desktop-branding.sh'
+      - 'tests/brew-fonts-install-root.sh'
       - 'cosign.pub'
       - '.github/workflows/check-classic-recipes.yml'
   workflow_dispatch:
@@ -41,7 +44,7 @@ jobs:
           skip_checkout: 'true'
           build_opts: '--build-driver podman --run-driver podman'
 
-      - name: Test workstation shortcuts, Tab completion, and terminal greeting in the finished image
+      - name: Test the finished Classic image
         env:
           IMAGE_REPO: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
         run: |
@@ -61,3 +64,28 @@ jobs:
             -i --entrypoint python3 "${refs[0]}" - < tests/render-terminal-greeting.py
           podman run --rm --pull=never --network=none --user 1000:1000 \
             -i --entrypoint bash "${refs[0]}" -s < files/scripts/assert-workstation-recipes.sh
+          image=${refs[0]}
+          run_image() {
+            podman run --rm --pull=never --network=none --user 0:0 -i --entrypoint "$1" "$image" "${@:2}"
+          }
+
+          run_image bootc container lint
+          run_image jq -e --arg name "${IMAGE_REPO##*/}" '.["image-name"] == $name' /usr/share/ublue-os/image-info.json
+          run_image /usr/bin/python3 - classic < tests/desktop-menu.py
+          run_image bash -s < tests/desktop-branding.sh
+          run_image bash -s < tests/brew-fonts-install-root.sh
+          run_image bash -eu -o pipefail -s <<'FONT_CHECK'
+          grep -Fxq HOMEBREW_CASK_OPTS=--fontdir=/usr/local/share/fonts/homebrew /etc/homebrew/brew.env
+          fc-pattern --config --format='%{family}' Calibri | tr ',' '\n' | grep -Fxq Carlito
+          FONT_CHECK
+
+          if [[ ${IMAGE_REPO##*/} == ptinopedila-classic-nvidia ]]; then
+            run_image bash -eu -s <<'NVIDIA_CHECK'
+          command -v nvidia-smi
+          for kernel in /usr/lib/modules/*/vmlinuz; do
+            test -f "$kernel"
+            version=$(basename "$(dirname "$kernel")")
+            modinfo -k "$version" nvidia >/dev/null
+          done
+          NVIDIA_CHECK
+          fi
