@@ -2,4 +2,6 @@
 
 set -euo pipefail
 
-zsh -n /etc/zshenv /etc/zprofile /etc/zshrc
+for config in /etc/zshenv /etc/zprofile /etc/zshrc; do
+    zsh -n "$config"
+done
