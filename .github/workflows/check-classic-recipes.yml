@@ -41,7 +41,7 @@ jobs:
           skip_checkout: 'true'
           build_opts: '--build-driver podman --run-driver podman'
 
-      - name: Test ujust Tab completion and terminal greeting in the finished image
+      - name: Test workstation shortcuts, Tab completion, and terminal greeting in the finished image
         env:
           IMAGE_REPO: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
         run: |
@@ -59,3 +59,5 @@ jobs:
             -i --entrypoint bash "${refs[0]}" -s < tests/ujust-tab-completion.sh
           podman run --rm --pull=never --network=none --user 1000:1000 --tmpfs /tmp:rw,mode=1777 \
             -i --entrypoint python3 "${refs[0]}" - < tests/render-terminal-greeting.py
+          podman run --rm --pull=never --network=none --user 1000:1000 \
+            -i --entrypoint bash "${refs[0]}" -s < files/scripts/assert-workstation-recipes.sh
