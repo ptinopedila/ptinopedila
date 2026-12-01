@@ -1,6 +1,6 @@
 # Ptinopedila
 
-[![Build images](https://github.com/ptinopedila/ptinopedila/actions/workflows/release-trials.yml/badge.svg)](https://github.com/ptinopedila/ptinopedila/actions/workflows/release-trials.yml)
+[![Build images](https://github.com/ptinopedila/ptinopedila/actions/workflows/build.yml/badge.svg)](https://github.com/ptinopedila/ptinopedila/actions/workflows/build.yml)
 
 > [!WARNING]
 > Ptinopedila is an experimental personal project, not an official Fedora,
@@ -14,15 +14,15 @@ scientists, with an emphasis on reproducible academic workflows.
 
 ### Classic
 
-The daily build is scheduled for 04:00 Athens time and follows daylight saving changes.
-Each variant pulls its stable Bluefin base, runs the image checks, and publishes
-its signed release to the existing update channel.
+Choose the signed production image for your hardware.
+Both variants follow Bluefin's `stable` stream.
 
-| Image on `ghcr.io/ptinopedila/` | Intended hardware |
+| Image | Intended hardware |
 |---|---|
-| `ptinopedila-testing-classic:latest` | Systems using standard Bluefin Classic, including Intel and AMD graphics |
-| `ptinopedila-testing-classic-nvidia:latest` | Systems using Bluefin Classic with NVIDIA open kernel modules |
+| `ghcr.io/ptinopedila/ptinopedila-classic:latest` | Systems using standard Bluefin Classic, including Intel and AMD graphics |
+| `ghcr.io/ptinopedila/ptinopedila-classic-nvidia:latest` | Systems using Bluefin Classic with NVIDIA open kernel modules |
 
+The daily 04:00 Athens build is currently paused.
 These builds replace the retired daily Home and Home NVIDIA builds.
 Homebrew and Flatpak applications update separately on the installed system.
 
@@ -98,31 +98,30 @@ for the application-list and opt-out behavior.
 
 </details>
 
-### Archived Home switch instructions
+### Switch to Classic
 
-The following example switches an existing Fedora Atomic Desktop or Bluefin
-installation to the standard Ptinopedila image. For an NVIDIA system, replace
-`ptinopedila-home` with `ptinopedila-home-nvidia` in both commands.
+The commands below use the standard Classic image.
+For NVIDIA open kernel modules, use `ptinopedila-classic-nvidia` in place of
+`ptinopedila-classic` in each image reference.
+If you are migrating a retired Ptinopedila Home deployment, see the
+[Home bridge staging script](bridge/stage-from-home.sh) for its supported starting deployment.
 
-The first switch cannot yet enforce Ptinopedila's signing policy because the
-public key and policy are delivered by the image itself:
+If your current system already requires the [Ptinopedila signing key](cosign.pub)
+for your chosen production image, go directly to the signature-enforced switch below.
+Otherwise, the first switch relies on the registry to deliver the image and its signing policy.
 
 ```sh
-sudo bootc switch ghcr.io/ptinopedila/ptinopedila-home:latest
+sudo bootc switch ghcr.io/ptinopedila/ptinopedila-classic:latest
 sudo systemctl reboot
 ```
 
-After booting Ptinopedila, stage the same image again with signature
-verification enforced, then reboot:
+Once booted into Classic, stage the image with signature verification enabled.
+Reboot after the switch succeeds.
 
 ```sh
-sudo bootc switch \
-    ghcr.io/ptinopedila/ptinopedila-home:latest \
-    --enforce-container-sigpolicy
+sudo bootc switch --enforce-container-sigpolicy ghcr.io/ptinopedila/ptinopedila-classic:latest
 sudo systemctl reboot
 ```
-
-Both published images are signed with the key in `cosign.pub`.
 
 <details>
 <summary>rpm-ostree compatibility commands</summary>
@@ -132,7 +131,7 @@ BlueBuild also documents the older `rpm-ostree` syntax for systems where
 
 ```sh
 sudo rpm-ostree rebase \
-    ostree-unverified-registry:ghcr.io/ptinopedila/ptinopedila-home:latest
+    ostree-unverified-registry:ghcr.io/ptinopedila/ptinopedila-classic:latest
 sudo systemctl reboot
 ```
 
@@ -140,7 +139,7 @@ After booting the image:
 
 ```sh
 sudo rpm-ostree rebase \
-    ostree-image-signed:docker://ghcr.io/ptinopedila/ptinopedila-home:latest
+    ostree-image-signed:docker://ghcr.io/ptinopedila/ptinopedila-classic:latest
 sudo systemctl reboot
 ```
 
@@ -149,9 +148,9 @@ sudo systemctl reboot
 ### Image tags
 
 - `latest` points to the newest successful Ptinopedila build.
-- A Fedora-major tag such as `44` follows Ptinopedila builds for that Fedora
+- A Fedora-major tag such as `45` follows Ptinopedila builds for that Fedora
   release without crossing into the next major release.
-- Date tags such as `20260811` and `20260811-44` select a particular build.
+- Date tags such as `20261201` and `20261201-45` select a particular build.
 - An image digest provides the strongest immutable pin.
 
 The recipes consume Bluefin's moving `stable` stream. Consequently,
@@ -160,5 +159,5 @@ promotes it to `stable`; `latest` is not a Fedora-major pin. Available tags can
 be inspected with:
 
 ```sh
-skopeo list-tags docker://ghcr.io/ptinopedila/ptinopedila-home
+skopeo list-tags docker://ghcr.io/ptinopedila/ptinopedila-classic
 ```
