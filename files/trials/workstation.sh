@@ -35,8 +35,10 @@ install -D -m 0644 \
 install -D -m 0644 \
     "$source_root/shared/usr/lib/systemd/system/tuned.service.d/10-bootc-storage.conf" \
     /usr/lib/systemd/system/tuned.service.d/10-bootc-storage.conf
-install -D -m 0644 "$source_root/shared/usr/share/zsh/site-functions/_ujust" \
-    /usr/share/zsh/site-functions/_ujust
+if [[ $variant == utah ]]; then
+    install -D -m 0644 "$source_root/legacy-ujust/usr/share/zsh/site-functions/_ujust" \
+        /usr/share/zsh/site-functions/_ujust
+fi
 
 # Keep the actual inherited imports and Utah-specific compatible overrides.
 readonly just_directory=/usr/share/ublue-os/just

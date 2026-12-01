@@ -39,3 +39,13 @@ podman run "${options[@]}" --security-opt label=disable --volume "$PWD:/src:ro" 
             '\''.transports.docker[$ref] == [{type:"sigstoreSigned",keyPath:"/usr/lib/pki/containers/ptinopedila.pub",signedIdentity:{type:"matchRepository"}}]'\'' \
             /etc/containers/policy.json >/dev/null
     done' bash "$1"
+
+case "$1" in
+    classic|classic-nvidia)
+        podman run "${options[@]}" -i --user 1000:1000 --tmpfs /tmp:rw,mode=1777 \
+            --entrypoint bash "$image" -s < tests/ujust-tab-completion.sh ;;
+    utah)
+        podman run "${options[@]}" --user 1000:1000 --tmpfs /tmp:rw,mode=1777 \
+            --security-opt label=disable --volume "$PWD:/src:ro" --entrypoint bash "$image" \
+            /src/tests/ujust-zsh-completion.sh /usr/share/zsh/site-functions/_ujust ;;
+esac

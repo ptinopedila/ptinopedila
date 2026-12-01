@@ -3,17 +3,16 @@
 set -euo pipefail
 
 readonly repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-readonly override="${repository_root}/files/shared/usr/share/zsh/site-functions/_ujust"
+readonly override="${repository_root}/files/legacy-ujust/usr/share/zsh/site-functions/_ujust"
 readonly system_completion="${SYSTEM_UJUST_COMPLETION:-/usr/share/zsh/site-functions/_ujust}"
 readonly guard="${repository_root}/files/scripts/assert-inherited-ujust-completion.sh"
 readonly test_directory="$(mktemp -d)"
 trap 'rm -rf -- "${test_directory}"' EXIT
 
-# Before the override exists, exercise the inherited completion so this test
-# reproduces the original failure. Once the override exists, test that file.
-completion="${override}"
-if [[ ! -f ${completion} ]]; then
-  completion="${system_completion}"
+# Source-tree tests use the override. Image CI explicitly selects the installed file.
+completion=${1:-$override}
+if [[ $# == 0 && ! -f $completion ]]; then
+  completion=$system_completion
 fi
 if [[ ! -f ${completion} ]]; then
   echo "Missing ujust Zsh completion: ${completion}" >&2

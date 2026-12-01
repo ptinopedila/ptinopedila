@@ -1,0 +1,24 @@
+# image will be published to ghcr.io/<user>/<name>
+name: ptinopedila-classic
+# description will be included in the image's metadata
+description: "A ptinopedila workstation for economists and data scientists."
+
+# the base image to build on top of (FROM) and the version tag to use
+base-image: ghcr.io/ublue-os/bluefin
+image-version: stable
+
+# list of modules, executed in order
+modules:
+  - type: script
+    scripts:
+      - assert-inherited-packages.sh
+      - assert-inherited-squashfs-tools.sh
+  - from-file: common_modules/bluefin-remove-dconf.yml
+  - type: files
+    files:
+      - source: home
+        destination: /
+  - from-file: common_modules/workstation.yml
+  - from-file: common_modules/secureblue.yml
+  - from-file: common_modules/image-info.yml
+  - type: signing # this sets up the proper policy & signing files for signed images to work fully

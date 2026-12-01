@@ -1,0 +1,51 @@
+name: Check Classic recipes
+
+on:
+  pull_request:
+    paths:
+      - 'recipes/ptinopedila-classic*.yml'
+      - 'recipes/common_modules/**'
+      - 'files/**'
+      - 'tests/ujust-tab-completion.sh'
+      - 'cosign.pub'
+      - '.github/workflows/check-classic-recipes.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check ${{ matrix.image }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [ptinopedila-classic, ptinopedila-classic-nvidia]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build the recipe locally
+        uses: blue-build/github-action@v1.13
+        with:
+          recipe: ${{ matrix.image }}.yml
+          push: 'false'
+          pr_event_number: ${{ github.event.number }}
+          cosign_private_key: ''
+          skip_checkout: 'true'
+          build_opts: '--build-driver podman --run-driver podman'
+
+      - name: Test ujust Tab completion in the finished image
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          mapfile -t ids < <(podman images --no-trunc --filter "reference=*/$IMAGE:*" --format '{{.ID}}' | sort -u)
+          if [[ ${#ids[@]} != 1 ]]; then
+            echo "Expected one locally built $IMAGE image, found ${#ids[@]}." >&2
+            exit 1
+          fi
+          podman run --rm --pull=never --network=none --user 1000:1000 --tmpfs /tmp:rw,mode=1777 \
+            -i --entrypoint bash "${ids[0]}" -s < tests/ujust-tab-completion.sh
