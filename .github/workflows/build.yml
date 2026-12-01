@@ -85,6 +85,7 @@ jobs:
 
   bluebuild:
     name: Build Custom Image
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -111,6 +112,7 @@ jobs:
           pr_event_number: ${{ github.event.number }}
           maximize_build_space: 'true'
           retry_push_count: '3'
+          build_opts: '--build-driver podman --run-driver podman'
 
   optim-upstream-check:
     name: Check whether optim still needs C++20
