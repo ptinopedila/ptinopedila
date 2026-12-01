@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -102,20 +103,8 @@ if update_launcher.exists():
 # Home's terminal greeting links to our source, our issues, and our documentation.
 # Classic renders a Markdown template; Utah reads a system TOML configuration.
 if variant in {"classic", "classic-nvidia"}:
-    welcome = Path("/usr/share/ublue-os/motd/template.md")
-    substitutions = {
-        "[Issues](https://issues.projectbluefin.io)": f"[Issues]({project}/issues)",
-        "[Ask Bluefin](https://ask.projectbluefin.io)": f"[Source]({project})",
-        "[Documentation](https://docs.projectbluefin.io)":
-            f"[Documentation]({project}/tree/main/docs)",
-    }
-    template = welcome.read_text()
-    for old, new in substitutions.items():
-        if old not in template and new not in template:
-            raise ValueError(f"Missing welcome link in {welcome}: {old}")
-        template = template.replace(old, new)
-    template = template.replace("󱍢 Welcome to Bluefin", "Welcome to ptinopedila")
-    welcome.write_text("".join(line for line in template.splitlines(True) if "ujust bluefin-cli" not in line))
+    helper = Path(__file__).resolve().parents[1] / "scripts/configure-classic-welcome.py"
+    subprocess.run([sys.executable, helper, "/usr/share/ublue-os/motd/template.md"], check=True)
 else:
     welcome = Path("/etc/uwelcome/config.toml")
     template = welcome.read_text().replace(

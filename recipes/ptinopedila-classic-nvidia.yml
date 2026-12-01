@@ -15,6 +15,7 @@ modules:
       - assert-inherited-nvidia-container-toolkit.sh
       - assert-inherited-packages.sh
       - assert-inherited-squashfs-tools.sh
+      - install-classic-bonedigger.sh
   - from-file: common_modules/bluefin-remove-dconf.yml
   - type: files
     files:

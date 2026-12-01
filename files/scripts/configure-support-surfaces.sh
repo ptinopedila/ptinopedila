@@ -28,9 +28,12 @@ else
     for candidate in /etc/uwelcome/config.json /etc/umotd/config.json; do
         [[ -f "${candidate}" ]] && welcome_configs+=("${candidate}")
     done
+    if ((${#welcome_configs[@]} == 0)) && [[ -f /usr/share/ublue-os/motd/template.md ]]; then
+        welcome_configs+=(/usr/share/ublue-os/motd/template.md)
+    fi
 fi
 if ((${#welcome_configs[@]} == 0)); then
-    echo "Neither the uwelcome nor the umotd configuration exists." >&2
+    echo "Missing welcome configuration: expected uwelcome, umotd, or the Classic Markdown template." >&2
     exit 1
 fi
 
@@ -130,6 +133,10 @@ for welcome_config in "${welcome_configs[@]}"; do
     if [[ ! -f "${welcome_config}" ]]; then
         echo "Welcome configuration not found: ${welcome_config}" >&2
         exit 1
+    fi
+    if [[ "${welcome_config}" == *.md ]]; then
+        python3 "$(dirname "${BASH_SOURCE[0]}")/configure-classic-welcome.py" "${welcome_config}"
+        continue
     fi
     welcome_index=$((welcome_index + 1))
     temporary_welcome="${temporary_directory}/welcome-${welcome_index}.json"
