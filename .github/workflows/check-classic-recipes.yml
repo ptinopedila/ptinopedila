@@ -30,7 +30,7 @@ jobs:
           persist-credentials: false
 
       - name: Build the recipe locally
-        uses: blue-build/github-action@v1.13
+        uses: blue-build/github-action@v1.14
         with:
           recipe: ${{ matrix.image }}.yml
           push: 'false'
