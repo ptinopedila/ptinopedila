@@ -97,8 +97,8 @@ jobs:
       matrix:
         recipe:
           # !! Add your recipes here
-          - ptinopedila-home-nvidia.yml
-          - ptinopedila-home.yml
+          - ptinopedila-classic-nvidia.yml
+          - ptinopedila-classic.yml
     steps:
       # the build is fully handled by the reusable github action
       - name: Build Custom Image

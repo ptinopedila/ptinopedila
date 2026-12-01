@@ -7,10 +7,10 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: Images to publish (both selects Classic and Utah)
+        description: Images to publish
         type: choice
-        default: both
-        options: [classic-pair, classic, classic-nvidia, utah, both]
+        default: classic-pair
+        options: [classic-pair, classic, classic-nvidia]
 
 permissions:
   contents: read
@@ -27,7 +27,6 @@ jobs:
         base: >-
           ${{ fromJSON(
             (github.event_name == 'schedule' || inputs.target == 'classic-pair') && '["classic","classic-nvidia"]' ||
-            inputs.target == 'both' && '["classic","utah"]' ||
             format('["{0}"]', inputs.target)
           ) }}
     concurrency:

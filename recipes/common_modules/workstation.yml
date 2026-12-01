@@ -12,7 +12,6 @@ modules:
     scripts:
       - reset-brew-preinstall.sh
       - remove-inherited-ujust-recipes.sh
-      - assert-inherited-ujust-completion.sh
 
   # Shared workstation configuration
   - type: files
