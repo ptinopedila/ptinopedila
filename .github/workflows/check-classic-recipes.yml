@@ -42,12 +42,17 @@ jobs:
 
       - name: Test ujust Tab completion in the finished image
         env:
-          IMAGE: ${{ matrix.image }}
+          IMAGE_REPO: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
         run: |
-          mapfile -t ids < <(podman images --no-trunc --filter "reference=*/$IMAGE:*" --format '{{.ID}}' | sort -u)
-          if [[ ${#ids[@]} != 1 ]]; then
-            echo "Expected one locally built $IMAGE image, found ${#ids[@]}." >&2
+          # BlueBuild tags the finished image with the checkout SHA and Fedora major.
+          prefix="${IMAGE_REPO,,}:${GITHUB_SHA:0:7}-"
+          mapfile -t refs < <(podman images --format '{{.Repository}}:{{.Tag}}' |
+            awk -v p="$prefix" 'index($0, p) == 1 && substr($0, length(p) + 1) ~ /^[0-9]+$/')
+          if [[ ${#refs[@]} != 1 ]]; then
+            echo "Expected one finished image tagged ${prefix}<version>, found ${#refs[@]}." >&2
+            podman images --format '{{.Repository}}:{{.Tag}}' >&2
             exit 1
           fi
+          echo "Testing ${refs[0]}"
           podman run --rm --pull=never --network=none --user 1000:1000 --tmpfs /tmp:rw,mode=1777 \
-            -i --entrypoint bash "${ids[0]}" -s < tests/ujust-tab-completion.sh
+            -i --entrypoint bash "${refs[0]}" -s < tests/ujust-tab-completion.sh
