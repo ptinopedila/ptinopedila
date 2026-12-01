@@ -1,3 +1,5 @@
+import? "/usr/share/ptinopedila/changelog.just"
+
 # Apply all image-managed Ptinopedila Homebrew bundles after switching images.
 [group('System')]
 install-ptinopedila-brew:

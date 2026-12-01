@@ -20,6 +20,8 @@ modules:
     files:
       - source: home
         destination: /
+      - source: classic
+        destination: /
   - from-file: common_modules/workstation.yml
   - from-file: common_modules/secureblue.yml
   - from-file: common_modules/image-info.yml
