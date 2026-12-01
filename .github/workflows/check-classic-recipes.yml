@@ -8,6 +8,7 @@ on:
       - 'files/**'
       - 'tests/ujust-tab-completion.sh'
       - 'tests/render-terminal-greeting.py'
+      - 'tests/brew-fonts-install-root.sh'
       - 'cosign.pub'
       - '.github/workflows/check-classic-recipes.yml'
   workflow_dispatch:
@@ -41,7 +42,7 @@ jobs:
           skip_checkout: 'true'
           build_opts: '--build-driver podman --run-driver podman'
 
-      - name: Test workstation shortcuts, Tab completion, and terminal greeting in the finished image
+      - name: Test the finished Classic image
         env:
           IMAGE_REPO: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
         run: |
@@ -61,3 +62,15 @@ jobs:
             -i --entrypoint python3 "${refs[0]}" - < tests/render-terminal-greeting.py
           podman run --rm --pull=never --network=none --user 1000:1000 \
             -i --entrypoint bash "${refs[0]}" -s < files/scripts/assert-workstation-recipes.sh
+          podman run --rm --pull=never --network=none --user 0:0 \
+            -i --entrypoint bash "${refs[0]}" -s < tests/brew-fonts-install-root.sh
+
+          if [[ ${IMAGE_REPO##*/} == ptinopedila-classic-nvidia ]]; then
+            podman run --rm --pull=never --network=none --entrypoint bash "${refs[0]}" -euc '
+              command -v nvidia-smi
+              for kernel in /usr/lib/modules/*/vmlinuz; do
+                test -f "$kernel"
+                version=$(basename "$(dirname "$kernel")")
+                modinfo -k "$version" nvidia >/dev/null
+              done'
+          fi
