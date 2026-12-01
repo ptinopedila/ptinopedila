@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 jobs:
   check:
@@ -33,6 +34,7 @@ jobs:
         with:
           recipe: ${{ matrix.image }}.yml
           push: 'false'
+          registry_token: ${{ github.token }}
           pr_event_number: ${{ github.event.number }}
           cosign_private_key: ''
           skip_checkout: 'true'
