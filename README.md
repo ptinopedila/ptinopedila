@@ -1,6 +1,6 @@
 # Ptinopedila
 
-[![Build images](https://github.com/ptinopedila/ptinopedila/actions/workflows/build.yml/badge.svg)](https://github.com/ptinopedila/ptinopedila/actions/workflows/build.yml)
+[![Build images](https://github.com/ptinopedila/ptinopedila/actions/workflows/release-trials.yml/badge.svg)](https://github.com/ptinopedila/ptinopedila/actions/workflows/release-trials.yml)
 
 > [!WARNING]
 > Ptinopedila is an experimental personal project, not an official Fedora,
@@ -12,29 +12,18 @@ scientists, with an emphasis on reproducible academic workflows.
 
 ## Images
 
-### Home
+### Classic
 
-Both published images follow [Bluefin](https://projectbluefin.io/)'s `stable`
-stream:
+The daily build is scheduled for 04:00 Athens time and follows daylight saving changes.
+Each variant pulls its stable Bluefin base, runs the image checks, and publishes
+its signed release to the existing update channel.
 
-| Image | Intended hardware |
+| Image on `ghcr.io/ptinopedila/` | Intended hardware |
 |---|---|
-| `ptinopedila-home` | Systems using the standard Bluefin image |
-| `ptinopedila-home-nvidia` | Systems requiring Bluefin's NVIDIA image |
+| `ptinopedila-testing-classic:latest` | Systems using standard Bluefin Classic, including Intel and AMD graphics |
+| `ptinopedila-testing-classic-nvidia:latest` | Systems using Bluefin Classic with NVIDIA open kernel modules |
 
-Both images are scheduled to build daily at 04:00 in `Europe/Athens`,
-with automatic adjustment for daylight saving time.
-GitHub Actions may delay the start, and images are published after a successful build.
-
-Each build upgrades installed RPM packages from the enabled repositories,
-subject to dependency constraints, repository exclusions, and version locks.
-Bluefin's kernel, external kernel modules, and matched NVIDIA driver packages
-stay at the versions supplied by the base image to preserve their compatibility.
-Any inherited ZFS packages and their companion libraries stay matched too.
-These exclusions apply to the build's upgrade command.
-Excluded packages receive fixes through newer Bluefin base images.
-NVIDIA container tooling, GPU firmware, `kernel-tools`, and `kernel-headers`
-remain eligible for upgrades.
+These builds replace the retired daily Home and Home NVIDIA builds.
 Homebrew and Flatpak applications update separately on the installed system.
 
 ## Documentation
@@ -108,6 +97,8 @@ See the [Flatpak preinstall documentation](https://docs.flatpak.org/en/latest/fl
 for the application-list and opt-out behavior.
 
 </details>
+
+### Archived Home switch instructions
 
 The following example switches an existing Fedora Atomic Desktop or Bluefin
 installation to the standard Ptinopedila image. For an NVIDIA system, replace

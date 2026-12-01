@@ -119,18 +119,9 @@ See [Use Homebrew fonts across accounts](fonts.md) for font installation.
 
 ## Updates
 
-Ptinopedila builds daily at 04:00 Athens time, with daylight saving adjustment.
-Each image build refreshes repository metadata and upgrades installed RPMs
-from enabled repositories, subject to dependency constraints, repository
-exclusions, and version locks.
-The upgrade command excludes Bluefin's kernel, external modules, matched NVIDIA
-driver packages, and any inherited ZFS packages and their companion libraries.
-These exclusions retain the versions supplied by the base image.
-They do not select newer compatible combinations.
-Fixes for excluded packages arrive through newer Bluefin base images.
-NVIDIA container tooling, GPU firmware, `kernel-tools`, `kernel-headers`, and
-the `kmod` utility remain eligible for upgrades.
-The exclusions apply only to the build's upgrade command.
+Classic and Classic NVIDIA are scheduled to build daily at 04:00 Athens time.
+Each build pulls its stable Bluefin base. After the image checks pass, the release
+workflow signs the image and verifies the signature before updating its latest tag.
 
 When the computer is connected to AC power and its hardware and network checks
 pass, Ptinopedila automatically checks for and installs system-image, Flatpak,
