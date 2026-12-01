@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'bridge/**'
+      - 'files/bridge/testing-registries.yaml'
       - 'cosign.pub'
       - '.github/workflows/home-classic-bridge.yml'
   workflow_dispatch:

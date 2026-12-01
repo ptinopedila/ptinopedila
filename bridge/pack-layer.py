@@ -60,7 +60,7 @@ def add_trust(archive):
     add_bytes(archive, "etc/containers/policy.json", (json.dumps(config, indent=2) + "\n").encode())
     add_bytes(archive, KEY.lstrip("/"), (SOURCE / "cosign.pub").read_bytes())
     add_bytes(archive, "etc/containers/registries.d/ptinopedila-testing.yaml",
-              (SOURCE / "files/trials/testing-registries.yaml").read_bytes())
+              (SOURCE / "files/bridge/testing-registries.yaml").read_bytes())
     add_bytes(archive, "etc/containers/registries.d/ptinopedila-home-bridge.yaml",
               f"docker:\n  {BRIDGE}:\n    use-sigstore-attachments: true\n".encode())
 
