@@ -103,8 +103,6 @@ for the application-list and opt-out behavior.
 The commands below use the standard Classic image.
 For NVIDIA open kernel modules, use `ptinopedila-classic-nvidia` in place of
 `ptinopedila-classic` in each image reference.
-If you are migrating a retired Ptinopedila Home deployment, see the
-[Home bridge staging script](bridge/stage-from-home.sh) for its supported starting deployment.
 
 If your current system already requires the [Ptinopedila signing key](cosign.pub)
 for your chosen production image, go directly to the signature-enforced switch below.
